@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: scaletestapp-metrics
+  labels:
+    app: scaletestapp
+spec:
+  selector:
+    app: scaletestapp
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: 8080
+  type: ClusterIP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: scaletestapp-sm
+  namespace: monitoring
+  labels:
+    release: kps
+spec:
+  selector:
+    matchLabels:
+      app: scaletestapp
+  namespaceSelector:
+    any: true
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

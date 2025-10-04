@@ -1,0 +1,158 @@
+@startuml
+title Yandex Cloud: VPC с 3 AZ и связями (MKS + Managed DB)
+
+skinparam defaultFontName Arial
+skinparam shadowing false
+skinparam rectangle {
+  RoundCorner 8
+  BackgroundColor #f9fbff
+  BorderColor #4169e1
+}
+skinparam cloud {
+  RoundCorner 12
+  BackgroundColor #f4f6ff
+  BorderColor #6a6f7a
+}
+skinparam node {
+  RoundCorner 6
+  BackgroundColor #ffffff
+  BorderColor #6a6f7a
+}
+skinparam frame {
+  BorderColor #4169e1
+  BackgroundColor #ffffff
+}
+skinparam packageStyle rectangle
+
+rectangle "VPC: prod-vpc (ru-central1)\nПриватная маршрутизация между AZ" as VPC {
+
+  frame "AZ: ru-central1-a\nSubnet: 10.10.0.0/24" as AZa {
+    node "MKS Worker Node (a-1)\n10.10.0.11" as n_a1 {
+      rectangle "Namespace: app" as ns_a1 {
+        node "Pod: web" as pod_a_web
+        node "Pod: api" as pod_a_api
+      }
+    }
+
+    node "Managed Valkey (Shard A)\n10.10.0.51:6380 TLS" as valkey_a
+    node "Managed PostgreSQL (Replica A)\n10.10.0.61" as pg_a
+    node "Managed ClickHouse (Replica A)\n10.10.0.71" as ch_a
+  }
+
+  frame "AZ: ru-central1-b\nSubnet: 10.20.0.0/24" as AZb {
+    node "MKS Worker Node (b-1)\n10.20.0.12" as n_b1 {
+      rectangle "Namespace: app" as ns_b1 {
+        node "Pod: web" as pod_b_web
+        node "Pod: api" as pod_b_api
+      }
+    }
+
+    node "Managed Valkey (Shard B)\n10.20.0.52:6380 TLS" as valkey_b
+    node "Managed PostgreSQL (Primary)\n10.20.0.62" as pg_b
+    node "Managed ClickHouse (Primary)\n10.20.0.72" as ch_b
+  }
+
+  frame "AZ: ru-central1-d\nSubnet: 10.30.0.0/24" as AZd {
+    node "MKS Worker Node (d-1)\n10.30.0.13" as n_d1 {
+      rectangle "Namespace: app" as ns_d1 {
+        node "Pod: web" as pod_d_web
+        node "Pod: api" as pod_d_api
+      }
+    }
+
+    node "Managed Valkey (Shard D)\n10.30.0.53:6380 TLS" as valkey_d
+    node "Managed PostgreSQL (Replica D)\n10.30.0.63" as pg_d
+    node "Managed ClickHouse (Replica D)\n10.30.0.73" as ch_d
+  }
+
+  rectangle "Security Groups\n(доступ: MKS -> Valkey:6380/TLS,\nMKS -> PG/CH, LB -> Ingress)" as sgs
+}
+
+cloud "Internet" as internet
+node "Yandex CDN" as cdn
+node "DDoS Protection" as ddos
+node "Yandex Load Balancer (L7)\nPrivate/Regional" as alb
+node "K8s Ingress Service\n(ClusterIP/NodePort)" as ingress
+
+node "Yandex Monitoring" as mon
+node "Cloud Logging" as log
+node "Audit Trails\nControl Plane" as audit
+node "Lockbox\n(секреты Valkey/PG/CH)" as lockbox
+node "Object Storage\n(статик/бэкапы/артефакты)" as obj
+node "Cloud Backup" as backup
+node "Data Transfer\n(PITR/репликации/снапшоты)" as dt
+
+internet -down-> cdn
+cdn -down-> ddos
+ddos -down-> alb
+alb -down-> ingress
+ingress -down-> pod_a_web
+ingress -down-> pod_b_web
+ingress -down-> pod_d_web
+
+pod_a_web --> pod_a_api
+pod_b_web --> pod_b_api
+pod_d_web --> pod_d_api
+
+pod_a_api --> valkey_a
+pod_a_api --> valkey_b
+pod_a_api --> valkey_d
+
+pod_b_api --> valkey_a
+pod_b_api --> valkey_b
+pod_b_api --> valkey_d
+
+pod_d_api --> valkey_a
+pod_d_api --> valkey_b
+pod_d_api --> valkey_d
+
+pod_a_api --> pg_b
+pod_b_api --> pg_b
+pod_d_api --> pg_b
+pg_a <---> pg_b
+pg_d <---> pg_b
+
+pod_a_api --> ch_b
+pod_b_api --> ch_b
+pod_d_api --> ch_b
+ch_a <---> ch_b
+ch_d <---> ch_b
+
+lockbox ..> pod_a_api : External Secrets\n(пароли/ACL)
+lockbox ..> pod_b_api
+lockbox ..> pod_d_api
+
+mon ..> n_a1
+mon ..> n_b1
+mon ..> n_d1
+mon ..> pg_b
+mon ..> ch_b
+mon ..> valkey_b
+
+log ..> n_a1
+log ..> n_b1
+log ..> n_d1
+
+audit ..> alb
+audit ..> VPC
+
+obj ..> cdn : статика
+backup ..> pg_b
+backup ..> ch_b
+dt ..> pg_b
+dt ..> ch_b
+
+note right of valkey_b
+TLS включён (6380).
+Доступ только по SG
+из подсетей MKS.
+end note
+
+note bottom of VPC
+Единая VPC в регионе ru-central1.
+Подсети по зонам (a/b/d).
+Pod’ы получают IP из подсетей VPC (YC CNI),
+никакого overlay.
+end note
+
+@enduml
